@@ -350,13 +350,10 @@ func (s *Store) SaveEvent(e *domain.DisturbanceEvent) (id string, inserted bool,
 	if existingID, ok := s.eventDedup[key]; ok {
 		existing := s.events[existingID]
 		if severityRank(e.Severity) > severityRank(existing.Severity) {
+			// The escalated report fully replaces the stored one, including
+			// its routing level and routing state, so the higher severity is
+			// re-routed to the destination it now belongs to.
 			e.ID = existingID
-			// Keep the routing bookkeeping the server already recorded for
-			// this record; only the reported content is replaced.
-			e.Level = existing.Level
-			e.Status = existing.Status
-			e.RoutedTo = existing.RoutedTo
-			e.RoutedAt = existing.RoutedAt
 			s.events[existingID] = e
 			return existingID, false, true
 		}
