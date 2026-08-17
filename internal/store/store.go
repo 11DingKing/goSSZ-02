@@ -339,10 +339,14 @@ func (s *Store) FindWildlifeByKey(key string) (*domain.WildlifeRecord, bool) {
 }
 
 // SaveEvent stores a disturbance event with dedup. When an event with the
-// same dedup key already exists, the caller may request a merge: if the
-// incoming record is more severe it replaces the stored one so the
-// escalation is not lost. Returns the stored ID, whether it was new, and
-// whether a merge occurred.
+// same dedup key already exists, the incoming record is compared by
+// severity: if it is more severe it merges — replacing the stored content
+// and re-classifying the event by the new severity so it re-enters the
+// pending routing state, clearing any stale routing bookkeeping recorded
+// for the previous, lower-severity classification; if it is the same or a
+// lower severity the existing record (including its routing result) is left
+// untouched. Returns the stored ID, whether it was new, and whether a merge
+// occurred.
 func (s *Store) SaveEvent(e *domain.DisturbanceEvent) (id string, inserted bool, merged bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -351,12 +355,15 @@ func (s *Store) SaveEvent(e *domain.DisturbanceEvent) (id string, inserted bool,
 		existing := s.events[existingID]
 		if severityRank(e.Severity) > severityRank(existing.Severity) {
 			e.ID = existingID
-			// Keep the routing bookkeeping the server already recorded for
-			// this record; only the reported content is replaced.
-			e.Level = existing.Level
-			e.Status = existing.Status
-			e.RoutedTo = existing.RoutedTo
-			e.RoutedAt = existing.RoutedAt
+			// The severity escalated: re-classify the event by the new
+			// severity and return it to the pending routing state so the
+			// next routing pass delivers it to the correct (possibly
+			// superior) destination. Routing bookkeeping recorded for the
+			// previous, lower-severity classification is cleared.
+			e.Level = domain.RouteLevelForSeverity(e.Severity)
+			e.Status = domain.EventStatusPending
+			e.RoutedTo = ""
+			e.RoutedAt = time.Time{}
 			s.events[existingID] = e
 			return existingID, false, true
 		}
